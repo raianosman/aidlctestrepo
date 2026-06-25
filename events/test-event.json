@@ -1,0 +1,11 @@
+{
+  "httpMethod": "POST",
+  "path": "/notes",
+  "pathParameters": null,
+  "body": "{\"title\": \"Test Note\", \"content\": \"This is a test note for local testing.\"}",
+  "requestContext": {
+    "identity": {
+      "sourceIp": "127.0.0.1"
+    }
+  }
+}

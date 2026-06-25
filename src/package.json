@@ -1,0 +1,14 @@
+{
+  "name": "legacy-notes-api",
+  "version": "1.0.0",
+  "description": "A deliberately imperfect notes API for AI-DLC workshops",
+  "main": "handler.js",
+  "scripts": {
+    "test": "echo \"Error: no tests\" && exit 1"
+  },
+  "dependencies": {
+    "aws-sdk": "^2.1.0",
+    "uuid": "^3.4.0"
+  },
+  "devDependencies": {}
+}

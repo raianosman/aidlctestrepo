@@ -1,0 +1,68 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  LegacyNotes - A deliberately imperfect notes API for AI-DLC brownfield workshops.
+  DO NOT use in production - contains intentional security issues for training.
+
+Globals:
+  Function:
+    Timeout: 10
+    Runtime: nodejs18.x
+    MemorySize: 256
+
+Resources:
+  NotesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: legacy-notes-table
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+
+  NotesFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: handler.handler
+      Environment:
+        Variables:
+          STAGE: prod
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref NotesTable
+      Events:
+        ListNotes:
+          Type: Api
+          Properties:
+            Path: /notes
+            Method: get
+        CreateNote:
+          Type: Api
+          Properties:
+            Path: /notes
+            Method: post
+        GetNote:
+          Type: Api
+          Properties:
+            Path: /notes/{id}
+            Method: get
+        DeleteNote:
+          Type: Api
+          Properties:
+            Path: /notes/{id}
+            Method: delete
+
+Outputs:
+  ApiUrl:
+    Description: API Gateway endpoint URL
+    Value: !Sub "https://${ServerlessRestApi}.execute-api.${AWS::Region}.amazonaws.com/Prod/"
+  NotesTableName:
+    Description: DynamoDB table name
+    Value: !Ref NotesTable
+  NotesFunctionArn:
+    Description: Lambda function ARN
+    Value: !GetAtt NotesFunction.Arn
