@@ -1,58 +1,106 @@
-const AWS = require('aws-sdk');
-const TABLE_NAME = 'legacy-notes-table';
-const dynamodb = new AWS.DynamoDB.DocumentClient();
+const crypto = require('crypto');
+const { DynamoDBClient } = require('@aws-sdk/client-dynamodb');
+const { DynamoDBDocumentClient, ScanCommand, PutCommand, GetCommand, DeleteCommand } = require('@aws-sdk/lib-dynamodb');
+const { authenticate } = require('./middleware/auth');
+const { createNoteSchema, noteIdSchema, listNotesQuerySchema } = require('./schemas/notes');
+const { AppError, ValidationError, NotFoundError, handleError } = require('./utils/errors');
+const { success, error } = require('./utils/response');
+const logger = require('./utils/logger');
+
+const client = DynamoDBDocumentClient.from(new DynamoDBClient());
+const TABLE_NAME = process.env.TABLE_NAME;
 
 exports.handler = async (event) => {
-  console.log('Received event:', JSON.stringify(event, null, 2));
-  console.log('User IP:', event.requestContext?.identity?.sourceIp);
-  console.log('Request body:', event.body);
+  logger.info('request', { method: event.httpMethod, path: event.path });
 
-  const httpMethod = event.httpMethod;
-  const path = event.path;
-  const pathParameters = event.pathParameters;
-
-  if (httpMethod === 'GET' && path === '/notes') {
-    return await listNotes();
-  }
-  if (httpMethod === 'POST' && path === '/notes') {
-    const body = JSON.parse(event.body);
-    return await createNote(body);
-  }
-  if (httpMethod === 'GET' && pathParameters?.id) {
-    return await getNote(pathParameters.id);
-  }
-  if (httpMethod === 'DELETE' && pathParameters?.id) {
-    return await deleteNote(pathParameters.id);
+  if (event.httpMethod === 'OPTIONS') {
+    return success(200, {});
   }
 
-  return { statusCode: 404, body: JSON.stringify({ error: 'Not found' }) };
+  const auth = authenticate(event);
+  if (auth.error) {
+    return error(auth.error.statusCode, auth.error.message);
+  }
+
+  try {
+    const { httpMethod, path, pathParameters } = event;
+
+    if (httpMethod === 'GET' && path === '/notes') {
+      return await listNotes(event.queryStringParameters);
+    }
+    if (httpMethod === 'POST' && path === '/notes') {
+      return await createNote(event.body);
+    }
+    if (httpMethod === 'GET' && pathParameters?.id) {
+      return await getNote(pathParameters.id);
+    }
+    if (httpMethod === 'DELETE' && pathParameters?.id) {
+      return await deleteNote(pathParameters.id);
+    }
+
+    return error(404, 'Not found');
+  } catch (err) {
+    const { statusCode, message } = handleError(err);
+    logger.error('unhandled', { statusCode });
+    return error(statusCode, message);
+  }
 };
 
-async function listNotes() {
-  const result = await dynamodb.scan({ TableName: TABLE_NAME }).promise();
-  return { statusCode: 200, body: JSON.stringify(result.Items) };
+async function listNotes(queryParams) {
+  const parsed = listNotesQuerySchema.safeParse(queryParams || {});
+  if (!parsed.success) {
+    return error(400, parsed.error.issues.map(i => i.message).join(', '));
+  }
+
+  const result = await client.send(new ScanCommand({ TableName: TABLE_NAME }));
+  return success(200, result.Items);
 }
 
-async function createNote(data) {
-  const id = 'note-' + Date.now() + '-' + Math.random().toString(36).substring(2, 8);
-  const title = data.title || 'Untitled';
-  const content = data.content || '';
-  const item = { id, title, content, createdAt: new Date().toISOString() };
-  await dynamodb.put({ TableName: TABLE_NAME, Item: item }).promise();
-  console.log('Created note:', item);
-  return { statusCode: 201, body: JSON.stringify(item) };
+async function createNote(body) {
+  let data;
+  try {
+    data = JSON.parse(body || '{}');
+  } catch (e) {
+    throw new ValidationError('Malformed JSON in request body');
+  }
+
+  const parsed = createNoteSchema.safeParse(data);
+  if (!parsed.success) {
+    return error(400, parsed.error.issues.map(i => i.message).join(', '));
+  }
+
+  const item = {
+    id: crypto.randomUUID(),
+    title: parsed.data.title,
+    content: parsed.data.content,
+    createdAt: new Date().toISOString(),
+  };
+
+  await client.send(new PutCommand({ TableName: TABLE_NAME, Item: item }));
+  logger.info('note_created', { noteId: item.id });
+  return success(201, item);
 }
 
 async function getNote(id) {
-  const result = await dynamodb.get({ TableName: TABLE_NAME, Key: { id } }).promise();
-  if (!result.Item) {
-    return { statusCode: 404, body: JSON.stringify({ error: 'Note not found', requestedId: id }) };
+  const valid = noteIdSchema.safeParse(id);
+  if (!valid.success) {
+    return error(400, 'Invalid note ID format');
   }
-  return { statusCode: 200, body: JSON.stringify(result.Item) };
+
+  const result = await client.send(new GetCommand({ TableName: TABLE_NAME, Key: { id } }));
+  if (!result.Item) {
+    throw new NotFoundError('Note not found');
+  }
+  return success(200, result.Item);
 }
 
 async function deleteNote(id) {
-  await dynamodb.delete({ TableName: TABLE_NAME, Key: { id } }).promise();
-  console.log('Deleted note:', id);
-  return { statusCode: 200, body: JSON.stringify({ message: 'Note deleted', id }) };
+  const valid = noteIdSchema.safeParse(id);
+  if (!valid.success) {
+    return error(400, 'Invalid note ID format');
+  }
+
+  await client.send(new DeleteCommand({ TableName: TABLE_NAME, Key: { id } }));
+  logger.info('note_deleted', { noteId: id });
+  return success(200, { message: 'Note deleted', id });
 }
