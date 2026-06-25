@@ -30,7 +30,9 @@ Resources:
       Handler: handler.handler
       Environment:
         Variables:
-          STAGE: prod
+          TABLE_NAME: !Ref NotesTable
+          JWT_SECRET: '{{resolve:ssm:/legacy-notes/jwt-secret}}'
+          JWT_ISSUER: '{{resolve:ssm:/legacy-notes/jwt-issuer}}'
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref NotesTable
